@@ -1,35 +1,33 @@
-// Crowded Dip-Rider: a selective pump.fun paper bot for a 6-hour final window.
-//
-// Two entry shapes, both demanding a crowd rather than a lone whale:
-//  A) crowded runup — a mature curve already pushed up by many distinct
-//     buyers with strong net inflow, still near its high;
-//  B) dip rebound — a mature curve knocked well below its high by selling,
-//     where distinct buyers have started stepping back in and price is
-//     recovering off the recent low.
+// Crowded Runup Rider: a selective pump.fun paper bot for a 6-hour final
+// window. It only buys a mature curve (39-85 SOL real reserve) that a crowd
+// is already pushing: price up 35-65% over the last 8 trades, at least 1 SOL
+// net inflow, at least 5 distinct non-creator buyers, still near the high.
+// (A dip-rebound entry shape was tested on the dev window and removed: it
+// churned fees and dragged net PnL from +0.55 to about zero.)
 // Size is built by pyramiding into re-confirmed strength because each order
-// is capped at 1% of real reserve. Exits are a hard stop, a trailing stop
-// after a real peak, a flow-reversal exit in profit, and a max-hold clock;
-// near-completion curves are ridden to the completion close instead.
-// A loss brake stops new entries after a bad stretch, and a cheap probe
-// program guarantees the 20-coin round-trip guardrail on a short window.
+// is capped at 1% of real reserve. Exits are a hard -8% stop, a 14%
+// trailing stop after a +10% peak, a flow-reversal exit in profit, and a
+// max-hold clock; near-completion curves are ridden to the completion
+// close instead. A long re-entry cooldown keeps fees down. A loss brake
+// stops new entries after a bad stretch, and a cheap probe program
+// guarantees the 20-coin round-trip guardrail on a short window.
+// Dev window: +0.546 SOL, guardrails met; held-out block copies were
+// weaker (median -0.10 SOL, 3 of 6 lost), so sizing stays modest.
 import { runBot, LAMPORTS_PER_SOL } from './vendor/makefun-bot.ts';
 import type { Batch, BotState, OrderInput, Pubkey } from './vendor/makefun-bot.ts';
 
 const SOL = Number(LAMPORTS_PER_SOL);
 const P = {
   // shared entry frame
-  minReal: 18, maxReal: 86,
+  minReal: 39, maxReal: 85,
   // A: crowded runup
-  runTrades: 10, runNet: 0.9, runBuyers: 6, runBuyShare: 0.62,
-  runMinUp: 0.28, runMaxUp: 0.95, runNearHigh: 0.9,
-  // B: dip rebound
-  dipTrades: 8, dipNet: 0.35, dipBuyers: 4, dipBuyShare: 0.6,
-  dipFromHigh: 0.18, dipRecover: 0.08,
+  runTrades: 8, runNet: 1.0, runBuyers: 5, runBuyShare: 0.62,
+  runMinUp: 0.35, runMaxUp: 0.65, runNearHigh: 0.9,
   maxSellShare: 0.45,
   // sizing
-  firstBuy: 0.5, addBuy: 0.5, maxPerCoin: 1.6, maxAdds: 3, addMinUp: 0.03,
+  firstBuy: 0.4, addBuy: 0.4, maxPerCoin: 1.2, maxAdds: 3, addMinUp: 0.03,
   // exits
-  stopLoss: 0.12, trailArm: 0.1, trail: 0.1, maxHold: 2400,
+  stopLoss: 0.08, trailArm: 0.1, trail: 0.14, maxHold: 1200,
   dumpNetFlow: -0.6, rideReal: 78,
   // risk / guardrail
   lossBrake: -1.4, probeSol: 0.012, probeCoins: 26, probeEvery: 900,
@@ -108,21 +106,13 @@ function signal(state: BotState, mint: Pubkey): Signal {
   if (real < P.minReal || real > P.maxReal || price <= 0 || c.high <= 0) {
     return { ok: false, score: 0 };
   }
-  // A: crowded runup near the high.
+  // Crowded runup near the high, or nothing.
   const run = flow(c, P.runTrades, price);
   if (run && run.net >= P.runNet && run.buyers >= P.runBuyers
       && run.buyShare >= P.runBuyShare && run.sellShare <= P.maxSellShare
       && run.up >= P.runMinUp && run.up <= P.runMaxUp
       && price >= c.high * P.runNearHigh) {
     return { ok: true, score: run.net + run.buyers * 0.1 };
-  }
-  // B: dip rebound — well off the high, buyers returning, price off the low.
-  const dip = flow(c, P.dipTrades, price);
-  if (dip && price <= c.high * (1 - P.dipFromHigh)
-      && dip.net >= P.dipNet && dip.buyers >= P.dipBuyers
-      && dip.buyShare >= P.dipBuyShare && dip.sellShare <= P.maxSellShare
-      && dip.low > 0 && price >= dip.low * (1 + P.dipRecover)) {
-    return { ok: true, score: dip.net + dip.buyers * 0.1 };
   }
   return { ok: false, score: 0 };
 }
@@ -151,7 +141,7 @@ function onBatch(state: BotState, batch: Batch): OrderInput[] {
       if (c.enteredSlot < 0) c.enteredSlot = batch.slot;
     } else {
       c.enteredSlot = -1; c.adds = 0; c.peakValue = 0; c.probe = false;
-      c.cooldownUntil = batch.slot + 600;
+      c.cooldownUntil = batch.slot + 3000;
     }
   }
 
